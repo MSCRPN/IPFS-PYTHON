@@ -1,0 +1,134 @@
+name: ipfs-coursework
+
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+
+x-node-env: &node-env
+  DATABASE_URL: postgresql://ipfs:ipfs@postgres:5432/ipfs
+  CHUNK_SIZE: "262144"
+  HEARTBEAT_INTERVAL: "2"
+  PEER_TTL: "10"
+  LOG_LEVEL: INFO
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ipfs
+      POSTGRES_PASSWORD: ipfs
+      POSTGRES_DB: ipfs
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ipfs -d ipfs"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  node1:
+    build: *app-build
+    image: ipfs-coursework:local
+    command: uvicorn ipfs_node.main:app --host 0.0.0.0 --port 8080
+    environment:
+      <<: *node-env
+      NODE_ID: node1
+      NODE_URL: http://node1:8080
+      IPFS_PEER: http://node2:8080
+    ports:
+      - "${NODE1_PORT:-8081}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  node2:
+    build: *app-build
+    image: ipfs-coursework:local
+    command: uvicorn ipfs_node.main:app --host 0.0.0.0 --port 8080
+    environment:
+      <<: *node-env
+      NODE_ID: node2
+      NODE_URL: http://node2:8080
+      IPFS_PEER: http://node1:8080
+    ports:
+      - "${NODE2_PORT:-8082}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  node3:
+    profiles: ["extra"]
+    build: *app-build
+    image: ipfs-coursework:local
+    command: uvicorn ipfs_node.main:app --host 0.0.0.0 --port 8080
+    environment:
+      <<: *node-env
+      NODE_ID: node3
+      NODE_URL: http://node3:8080
+    ports:
+      - "${NODE3_PORT:-8084}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  uploader:
+    build: *app-build
+    image: ipfs-coursework:local
+    command: uvicorn uploader.main:app --host 0.0.0.0 --port 8080
+    environment:
+      NODE_URL: http://node1:8080
+      NODE_PUBLIC_URL: http://localhost:8081
+    ports:
+      - "${UPLOADER_PORT:-8083}:8080"
+    depends_on:
+      node1:
+        condition: service_healthy
+      node2:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
